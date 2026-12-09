@@ -1,0 +1,276 @@
+Project archiwum {
+  database_type: 'PostgreSQL'
+  Note: 'Aplikacja do obsługi cyfrowej reprezentacji fizycznego archiwum dokumentów.'
+}
+
+
+Enum storage_location_type {
+  MAGAZYN
+  REGAL
+  POLKA
+  PUDLO
+}
+
+Enum archival_category {
+  A [note: 'materiały archiwalne – przechowywane wieczyście']
+  B [note: 'dokumentacja niearchiwalna – po okresie retencji do brakowania']
+  BE [note: 'po okresie retencji ekspertyza archiwum państwowego']
+  Bc [note: 'dokumentacja krótkotrwała']
+}
+
+Enum user_role {
+  PRACOWNIK
+  KIEROWNIK
+  ARCHIWISTA
+  KOMISJA
+  ADMIN
+}
+
+Enum document_status {
+  W_PRZYGOTOWANIU
+  PRZEKAZANY
+  ZARCHIWIZOWANY
+  WYPOZYCZONY
+  ZNISZCZONY
+}
+
+Enum protocol_type {
+  PRZEKAZANIE [note: 'spis zdawczo-odbiorczy']
+  BRAKOWANIE [note: 'protokół brakowania']
+}
+
+Enum protocol_status {
+  SZKIC
+  WYSLANY
+  ZATWIERDZONY
+  ODRZUCONY
+}
+
+Enum loan_type {
+  FIZYCZNE
+  CYFROWE
+}
+
+Enum loan_status {
+  WNIOSEK
+  ZATWIERDZONE
+  ODRZUCONE
+  WYDANE
+  ZWROCONE
+}
+
+Enum audit_action {
+  INSERT
+  UPDATE
+  DELETE
+  VIEW
+}
+
+// REFERENCE DATA
+
+Table storage_locations {
+  id uuid [pk]
+  parent_id uuid [null, note: 'lokalizacja nadrzędna (np. regał dla półki)']
+  type storage_location_type [not null]
+  name varchar(100) [not null]
+  barcode varchar(64) [unique, null, note: 'kod pudła (WB.4)']
+  is_full boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Hierarchia miejsc w archiwum: magazyn -> regał -> półka -> pudło (samoreferencja parent_id).'
+}
+
+Table jrwa_categories {
+  id uuid [pk]
+  parent_id uuid [null, note: 'klasa nadrzędna w drzewie JRWA']
+  symbol varchar(20) [unique, not null]
+  name varchar(255) [not null]
+  archival_category archival_category [null, note: 'NULL dla klas niekońcowych']
+  retention_years int [null, note: 'okres przechowywania w latach; NULL dla kategorii A']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Jednolity Rzeczowy Wykaz Akt: klasyfikacja dokumentów i okresy przechowywania (WB.1, WB.11).'
+}
+
+// ORGANIZATION & PERSONNEL
+
+Table departments {
+  id uuid [pk]
+  code varchar(20) [unique, not null]
+  name varchar(255) [not null]
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Komórki organizacyjne (wydziały) firmy.'
+}
+
+Table users {
+  id uuid [pk]
+  department_id uuid [not null]
+  username varchar(50) [unique, not null]
+  email varchar(255) [unique, not null]
+  password_hash varchar(255) [null, note: 'NULL po anonimizacji konta (WF.26); aktywne konto musi mieć hasło']
+  first_name varchar(100) [not null]
+  last_name varchar(100) [not null]
+  role user_role [not null, note: 'rola w modelu RBAC (WB.14)']
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Użytkownicy systemu (pracownicy biura, archiwiści, komisja, administratorzy).'
+}
+
+// DOCUMENTS
+
+Table documents {
+  id uuid [pk]
+  storage_location_id uuid [null, note: 'NULL dopóki dokument nie trafi do archiwum']
+  jrwa_category_id uuid [not null]
+  department_id uuid [not null, note: 'wydział, który wytworzył dokument']
+  created_by uuid [not null]
+  barcode varchar(64) [unique, not null, note: 'kod kreskowy / QR teczki (WB.4)']
+  reference_number varchar(100) [not null, note: 'znak sprawy']
+  title varchar(255) [not null]
+  sender varchar(255) [null]
+  recipient varchar(255) [null]
+  date_from date [not null]
+  date_to date [null]
+  closed_at date [null, note: 'data zamknięcia sprawy – start okresu retencji']
+  status document_status [not null]
+  metadata jsonb [null, note: 'dodatkowe, nieobowiązkowe metadane']
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Teczka / dokument archiwalny – centralna encja systemu.'
+}
+
+Table document_files {
+  id uuid [pk]
+  document_id uuid [unique, not null, note: 'UNIQUE => relacja 1:1 z documents']
+  file_path varchar(500) [not null]
+  mime_type varchar(100) [not null]
+  ocr_text text [null, note: 'tekst rozpoznany z skanu (WB.18)']
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Cyfrowa kopia dokumentu (skan PDF) – obsługa hybrydowa (WB.2).'
+}
+
+// ARCHIVE OPERATIONS
+
+Table protocols {
+  id uuid [pk]
+  type protocol_type [not null]
+  number varchar(50) [unique, not null]
+  created_by uuid [not null]
+  approved_by uuid [null, note: 'archiwista odbierający lub przewodniczący komisji']
+  status protocol_status [not null]
+  approved_at timestamp [null]
+  notes text [null]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Spisy zdawczo-odbiorcze (WB.5, WB.6) i protokoły brakowania (WB.12, WB.13).'
+}
+
+Table protocol_items {
+  protocol_id uuid [not null]
+  document_id uuid [not null]
+
+  Indexes {
+    (protocol_id, document_id) [pk]
+  }
+
+  Note: 'Tabela łącząca n:n – które dokumenty są na którym spisie / protokole.'
+}
+
+Table loans {
+  id uuid [pk]
+  document_id uuid [not null]
+  user_id uuid [not null, note: 'wnioskujący pracownik']
+  approved_by uuid [null, note: 'archiwista zatwierdzający wniosek']
+  loan_type loan_type [not null]
+  status loan_status [not null]
+  loaned_at timestamp [null]
+  due_date timestamp [null, note: 'termin zwrotu (WB.9)']
+  returned_at timestamp [null]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Wnioski i wypożyczenia dokumentów fizycznych lub kopii cyfrowych (WB.8, WB.9).'
+}
+
+// AUDIT INFORMATION
+
+Table audit_logs {
+  id bigserial [pk]
+  user_id uuid [null, note: 'NULL dla operacji systemowych']
+  action audit_action [not null]
+  table_name varchar(63) [not null]
+  record_id uuid [not null]
+  old_data jsonb [null]
+  new_data jsonb [null]
+  ip_address inet [null]
+  created_at timestamp [not null, default: `CURRENT_TIMESTAMP`]
+
+  Note: 'Niezmienialny dziennik operacji użytkowników (WB.15).'
+}
+
+// GROUPS
+
+TableGroup "Reference data" {
+  storage_locations
+  jrwa_categories
+}
+
+TableGroup "Documents" {
+  documents
+  document_files
+}
+
+TableGroup "Archive operations" {
+  protocols
+  protocol_items
+  loans
+}
+
+TableGroup "Organization & personnel" {
+  departments
+  users
+}
+
+TableGroup "Audit information" {
+  audit_logs
+}
+
+// RELATIONSHIPS
+
+Ref: storage_locations.parent_id > storage_locations.id
+Ref: jrwa_categories.parent_id > jrwa_categories.id
+
+Ref: users.department_id > departments.id
+
+Ref: documents.storage_location_id > storage_locations.id
+Ref: documents.jrwa_category_id > jrwa_categories.id
+Ref: documents.department_id > departments.id
+Ref: documents.created_by > users.id
+
+// 1:1 – wymuszone przez UNIQUE na document_files.document_id
+Ref: document_files.document_id > documents.id
+
+Ref: protocols.created_by > users.id
+Ref: protocols.approved_by > users.id
+
+// n:n protocols <-> documents przez protocol_items
+Ref: protocol_items.protocol_id > protocols.id
+Ref: protocol_items.document_id > documents.id
+
+Ref: loans.document_id > documents.id
+Ref: loans.user_id > users.id
+Ref: loans.approved_by > users.id
+
+Ref: audit_logs.user_id > users.id
