@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from app.db import open_pool, close_pool, get_conn, run
+from app.errors import register_error_handlers
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -10,6 +11,8 @@ async def lifespan(app: FastAPI):
     close_pool()
 
 app = FastAPI(title="Archiwum", lifespan=lifespan)
+
+register_error_handlers(app)
 
 @app.get("/health", summary="Sprawdzenie stanu aplikacji i bazy danych")
 def health(conn=Depends(get_conn)):

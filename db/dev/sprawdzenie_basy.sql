@@ -1,7 +1,7 @@
 
 -- Archiwum dokumentów – sprawdzenie bazy po uruchomieniu (DBeaver)
--- Zapytania 1–9 tylko czytają dane. Zapytania 10–12 celowo kończą się błędem,
--- scenariusz 13 zmienia dane wewnątrz transakcji i na końcu je wycofuje (ROLLBACK),
+-- Zapytania 1–9 i 14 tylko czytają dane. Zapytania 10–12 celowo kończą się błędem,
+-- scenariusz 13 zmienia dane wewnątrz transakcji i na końcu je wycofuje (ROLLBACK).
 
 -- 1. Czy wszystko się utworzyło
 SELECT
@@ -173,3 +173,11 @@ JOIN users u ON u.id = a.user_id
 ORDER BY a.id;
 
 ROLLBACK;
+
+-- 14. Nazwy ograniczeń CHECK i UNIQUE: każdy klucz słownika CONSTRAINT_MESSAGES
+--     w backend/app/errors.py musi mieć tu identyczny odpowiednik
+SELECT conname, contype
+FROM pg_constraint
+WHERE contype IN ('c', 'u')          -- c = CHECK, u = UNIQUE
+  AND connamespace = 'public'::regnamespace
+ORDER BY conname;
