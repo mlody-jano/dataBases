@@ -14,6 +14,11 @@ SELECT id, username, password_hash, role, department_id, first_name, last_name, 
 FROM users
 WHERE username = %(username)s;
 
+-- name: auth_get_user_by_id
+SELECT id, username, role, department_id, first_name, last_name, is_active
+FROM users
+WHERE id = %(user_id)s;
+
 -- T1. Rejestracja nowego dokumentu
 -- t1_insert_document, jeśli dołączono plik, też t1_insert_file.
 -- plik zapisuje się na dysk przed transakcja, jeśli transakcja się nie uda, backend go usuwa
