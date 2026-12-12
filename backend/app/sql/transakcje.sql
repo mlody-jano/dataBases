@@ -280,3 +280,6 @@ VALUES (%(user_id)s, 'VIEW', 'documents', %(document_id)s, %(ip_address)s::inet)
 
 -- name: wf26_anonymize_user
 CALL sp_anonymize_user(%(target_user_id)s, %(admin_id)s);
+
+-- name: health_check
+SELECT now() AS db_time;
