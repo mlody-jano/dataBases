@@ -11,7 +11,32 @@ services:
     volumes:
       - ./db:/docker-entrypoint-initdb.d
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${POSTGRES_USER:-archiwum}", "-d", "${POSTGRES_DB:-archiwum}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
+  backend:
+    build: ./backend
+    environment:
+      # host "db" (sieć Dockera), a nie localhost
+      DATABASE_URL: ${DATABASE_URL:-postgresql://archiwum:archiwum@db:5432/archiwum}
+      # domyślny sekret, prawdziwy ustawiamy w .env
+      TOKEN_SECRET: ${TOKEN_SECRET:-dev-sekret-tylko-lokalnie}
+      TOKEN_EXPIRE_HOURS: ${TOKEN_EXPIRE_HOURS:-8}
+      UPLOAD_DIR: /app/uploads
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/uploads
+      # kod z dysku widoczny w kontenerze, --reload restartuje serwer po zapisie pliku
+      - ./backend/app:/app/app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  uploads:
