@@ -1,0 +1,6 @@
+# pliki, które nie trafiają do obrazu Dockera
+__pycache__/
+*.pyc
+.venv/
+uploads/
+.DS_Store
