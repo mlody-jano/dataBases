@@ -139,11 +139,12 @@ WHERE d.status = 'ZARCHIWIZOWANY'
 -- Procedury składowane
 
 -- T3: przyjęcie spisu zdawczo-odbiorczego przez archiwistę (WB.6)
+-- ROLA ZAMIENIONA TYMCZASOWO ARCHIWISTA -> ADMIN
 CREATE OR REPLACE PROCEDURE sp_accept_transfer(p_protocol_id uuid, p_archivist_id uuid, p_location_id uuid)
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM users
-                   WHERE id = p_archivist_id AND role = 'ARCHIWISTA' AND is_active) THEN
+                   WHERE id = p_archivist_id AND role = 'ADMIN' AND is_active) THEN
         RAISE EXCEPTION 'Spis może przyjąć tylko aktywny archiwista';
     END IF;
 
@@ -171,11 +172,12 @@ END $$;
 -- daty skrajne, powiązanie z protokołem). Czyszczone są pola z danymi osobowymi,
 -- a tytuł zastępuje nazwa klasy JRWA. Rekordy skanów są usuwane razem z tekstem OCR.
 -- Pliki z dysku backend usuwa dopiero po zatwierdzeniu transakcji
+-- ROLA ZAMIENIONA TYMCZASOWO ARCHIWISTA -> ADMIN
 CREATE OR REPLACE PROCEDURE sp_approve_disposal(p_protocol_id uuid, p_member_id uuid)
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM users
-                   WHERE id = p_member_id AND role = 'KOMISJA' AND is_active) THEN
+                   WHERE id = p_member_id AND role = 'ADMIN' AND is_active) THEN
         RAISE EXCEPTION 'Protokół brakowania może zatwierdzić tylko członek komisji';
     END IF;
 
@@ -221,11 +223,12 @@ END $$;
 
 -- WF.19: odrzucenie protokołu brakowania przez komisję.
 -- Dokumenty zostają w archiwum i wracają do wykazu v_documents_for_disposal.
+-- ROLA ZAMIENIONA TYMCZASOWO ARCHIWISTA -> ADMIN
 CREATE OR REPLACE PROCEDURE sp_reject_disposal(p_protocol_id uuid, p_member_id uuid, p_reason text)
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM users
-                   WHERE id = p_member_id AND role = 'KOMISJA' AND is_active) THEN
+                   WHERE id = p_member_id AND role = 'ADMIN' AND is_active) THEN
         RAISE EXCEPTION 'Protokół brakowania może odrzucić tylko członek komisji';
     END IF;
 
@@ -243,11 +246,12 @@ BEGIN
 END $$;
 
 -- WF.09: przeniesienie zarchiwizowanego dokumentu do innego pudła
+-- ROLA ZAMIENIONA TYMCZASOWO ARCHIWISTA -> ADMIN
 CREATE OR REPLACE PROCEDURE sp_move_document(p_document_id uuid, p_archivist_id uuid, p_location_id uuid)
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM users
-                   WHERE id = p_archivist_id AND role = 'ARCHIWISTA' AND is_active) THEN
+                   WHERE id = p_archivist_id AND role = 'ADMIN' AND is_active) THEN
         RAISE EXCEPTION 'Dokument może przenieść tylko aktywny archiwista';
     END IF;
 

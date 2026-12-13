@@ -1,6 +1,5 @@
 .env
-.venv
-__pycache__
-uploads
-.DS_Store
-docs/archiwum_schema.dbdiagram
+__pycache__/
+*.pyc
+.venv/
+venv/
