@@ -229,12 +229,16 @@ LEFT JOIN document_files f ON f.document_id = d.id
 WHERE (u.role IN ('ARCHIWISTA', 'KOMISJA', 'ADMIN') OR d.department_id = u.department_id)
   AND (%(status)s::varchar IS NULL OR d.status = %(status)s::varchar)
   AND (%(date_from)s::date IS NULL OR d.date_from >= %(date_from)s::date)
+  -- WF.27: filtry po dacie końcowej, wydziale i klasie JRWA
+  AND (%(date_to)s::date IS NULL OR d.date_from <= %(date_to)s::date)
+  AND (%(department_id)s::uuid IS NULL OR d.department_id = %(department_id)s::uuid)
+  AND (%(jrwa_category_id)s::uuid IS NULL OR d.jrwa_category_id = %(jrwa_category_id)s::uuid)
   AND (%(phrase)s::text IS NULL
        OR d.title ILIKE '%%' || %(phrase)s::text || '%%'
        OR to_tsvector('simple', coalesce(f.ocr_text, ''))
           @@ plainto_tsquery('simple', %(phrase)s::text))
-ORDER BY d.date_from DESC
-LIMIT %(limit)s::int;
+ORDER BY d.date_from DESC, d.id
+LIMIT %(limit)s::int OFFSET %(offset)s::int;
 
 -- T12. Dziennik zdarzeń i historia dokumentu
 -- wpisy tworzy trigger fn_audit (02_logic.sql), poniżej odczyt historii dokumentu
@@ -288,3 +292,206 @@ CALL sp_anonymize_user(%(target_user_id)s, %(admin_id)s);
 
 -- name: health_check
 SELECT now() AS db_time;
+
+-- Zapytania pomocnicze do endpointów (etap 3)
+
+-- name: protocol_next_number
+-- numer spisu (prefix SZO) albo protokołu brakowania (prefix BRK), np. SZO/2026/000001
+SELECT %(prefix)s::text || '/' || to_char(CURRENT_DATE, 'YYYY') || '/'
+       || lpad(nextval('protocol_number_seq')::text, 6, '0') AS number;
+
+-- name: protocol_list
+-- created_by = NULL oznacza wszystkie protokoły (archiwista, komisja, administrator)
+SELECT p.id, p.type, p.number, p.status, p.created_by, u.username AS created_by_username,
+       p.approved_by, p.approved_at, p.notes, p.created_at,
+       (SELECT count(*) FROM protocol_items pi WHERE pi.protocol_id = p.id) AS items
+FROM protocols p
+JOIN users u ON u.id = p.created_by
+WHERE p.type = %(type)s::varchar
+  AND (%(status)s::varchar IS NULL OR p.status = %(status)s::varchar)
+  AND (%(created_by)s::uuid IS NULL OR p.created_by = %(created_by)s::uuid)
+ORDER BY p.created_at DESC
+LIMIT %(limit)s::int OFFSET %(offset)s::int;
+
+-- name: protocol_get
+SELECT id, type, number, status, created_by, approved_by, approved_at, notes, created_at
+FROM protocols
+WHERE id = %(protocol_id)s AND type = %(type)s::varchar;
+
+-- name: protocol_items_list
+SELECT d.id, d.barcode, d.reference_number, d.title, d.status, dep.code AS department
+FROM protocol_items pi
+JOIN documents d     ON d.id   = pi.document_id
+JOIN departments dep ON dep.id = d.department_id
+WHERE pi.protocol_id = %(protocol_id)s
+ORDER BY d.barcode;
+
+-- name: doc_get_details
+-- szczegóły dokumentu; widoczność (własny wydział albo rola z dostępem do wszystkich) sprawdza backend
+SELECT d.id, d.barcode, d.reference_number, d.title, d.sender, d.recipient,
+       d.date_from, d.date_to, d.closed_at, d.status, d.metadata,
+       d.department_id, dep.code AS department,
+       d.jrwa_category_id, j.symbol AS jrwa_symbol, j.name AS jrwa_name,
+       d.storage_location_id, s.name AS location_name, s.barcode AS location_barcode,
+       d.created_by, d.created_at, d.updated_at,
+       EXISTS (SELECT 1 FROM document_files f WHERE f.document_id = d.id) AS has_file,
+       CASE WHEN d.closed_at IS NOT NULL AND j.retention_years IS NOT NULL
+            THEN make_date(EXTRACT(YEAR FROM d.closed_at)::int + 1 + j.retention_years, 1, 1)
+       END AS disposal_date
+FROM documents d
+JOIN jrwa_categories j   ON j.id   = d.jrwa_category_id
+JOIN departments     dep ON dep.id = d.department_id
+LEFT JOIN storage_locations s ON s.id = d.storage_location_id
+WHERE d.id = %(document_id)s;
+
+-- name: wf04_update_document
+-- WF.04: edycja metadanych (pełna podmiana pól opisowych); dokumentu zniszczonego nie zmieniamy
+UPDATE documents
+SET reference_number = %(reference_number)s,
+    title            = %(title)s,
+    sender           = %(sender)s,
+    recipient        = %(recipient)s,
+    date_from        = %(date_from)s,
+    date_to          = %(date_to)s,
+    closed_at        = %(closed_at)s
+WHERE id = %(document_id)s AND status <> 'ZNISZCZONY'
+RETURNING id;
+
+-- name: loan_list
+-- user_id = NULL oznacza wszystkie wypożyczenia (archiwista, administrator)
+SELECT l.id, l.document_id, d.barcode, d.title, l.user_id, u.username, l.loan_type, l.status,
+       l.loaned_at, l.due_date, l.returned_at, l.created_at
+FROM loans l
+JOIN documents d ON d.id = l.document_id
+JOIN users     u ON u.id = l.user_id
+WHERE (%(user_id)s::uuid IS NULL OR l.user_id = %(user_id)s::uuid)
+  AND (%(status)s::varchar IS NULL OR l.status = %(status)s::varchar)
+ORDER BY l.created_at DESC
+LIMIT %(limit)s::int OFFSET %(offset)s::int;
+
+-- name: file_get_scan
+SELECT f.file_path, d.barcode, d.department_id
+FROM document_files f
+JOIN documents d ON d.id = f.document_id
+WHERE f.document_id = %(document_id)s;
+
+-- name: loan_digital_access
+-- WF.15: dostęp do skanu daje zatwierdzone wypożyczenie cyfrowe przed terminem zwrotu
+SELECT 1 AS ok
+FROM loans
+WHERE document_id = %(document_id)s AND user_id = %(user_id)s
+  AND loan_type = 'CYFROWE' AND status = 'ZATWIERDZONE' AND due_date > now();
+
+-- Administracja (WF.20, WF.24) i słowniki (WF.02, WF.05, WNF.01)
+
+-- name: admin_list_users
+SELECT id, department_id, username, email, first_name, last_name, role, is_active, created_at, updated_at
+FROM users
+WHERE (%(q)s::text IS NULL
+       OR username  ILIKE '%%' || %(q)s::text || '%%'
+       OR last_name ILIKE '%%' || %(q)s::text || '%%'
+       OR email     ILIKE '%%' || %(q)s::text || '%%')
+ORDER BY username
+LIMIT %(limit)s::int OFFSET %(offset)s::int;
+
+-- name: wf20_create_user
+INSERT INTO users (id, department_id, username, email, password_hash, first_name, last_name, role)
+VALUES (%(user_id)s, %(department_id)s, %(username)s, %(email)s, %(password_hash)s,
+        %(first_name)s, %(last_name)s, %(role)s)
+RETURNING id, department_id, username, email, first_name, last_name, role, is_active, created_at, updated_at;
+
+-- name: wf20_update_user
+-- zmiana roli lub wydziału; NULL = pole bez zmian
+UPDATE users
+SET role          = COALESCE(%(role)s::varchar, role),
+    department_id = COALESCE(%(department_id)s::uuid, department_id)
+WHERE id = %(target_user_id)s
+RETURNING id, department_id, username, email, first_name, last_name, role, is_active, created_at, updated_at;
+
+-- name: wf20_user_has_active_loans
+SELECT 1 AS ok
+FROM loans
+WHERE user_id = %(target_user_id)s AND status IN ('WNIOSEK', 'ZATWIERDZONE', 'WYDANE')
+LIMIT 1;
+
+-- name: wf20_set_password
+-- konto zanonimizowane (WF.26) nie dostaje nowego hasła
+UPDATE users
+SET password_hash = %(password_hash)s
+WHERE id = %(target_user_id)s AND username <> 'usuniety-' || id::text
+RETURNING id;
+
+-- name: wf24_audit_log_list
+SELECT a.id, a.created_at, a.user_id, u.username, a.action, a.table_name, a.record_id,
+       a.old_data, a.new_data, a.ip_address
+FROM audit_logs a
+LEFT JOIN users u ON u.id = a.user_id
+WHERE (%(table_name)s::varchar IS NULL OR a.table_name = %(table_name)s::varchar)
+  AND (%(record_id)s::uuid IS NULL OR a.record_id = %(record_id)s::uuid)
+  AND (%(user_id)s::uuid IS NULL OR a.user_id = %(user_id)s::uuid)
+  AND (%(action)s::varchar IS NULL OR a.action = %(action)s::varchar)
+ORDER BY a.id DESC
+LIMIT %(limit)s::int OFFSET %(offset)s::int;
+
+-- name: dict_departments
+SELECT id, code, name, is_active
+FROM departments
+ORDER BY code;
+
+-- name: dict_jrwa
+SELECT id, parent_id, symbol, name, archival_category, retention_years, is_active
+FROM jrwa_categories
+WHERE (NOT %(only_active)s::boolean OR is_active)
+  AND (%(q)s::text IS NULL
+       OR symbol ILIKE '%%' || %(q)s::text || '%%'
+       OR name   ILIKE '%%' || %(q)s::text || '%%')
+ORDER BY symbol;
+
+-- name: wf02_create_jrwa
+INSERT INTO jrwa_categories (id, parent_id, symbol, name, archival_category, retention_years)
+VALUES (%(jrwa_id)s, %(parent_id)s, %(symbol)s, %(name)s, %(archival_category)s, %(retention_years)s)
+RETURNING id, parent_id, symbol, name, archival_category, retention_years, is_active;
+
+-- name: wf02_update_jrwa
+-- pełna podmiana: kategoria i okres przechowywania muszą się zmieniać razem
+-- (ograniczenie jrwa_categories_retention_matches_category)
+UPDATE jrwa_categories
+SET name              = %(name)s,
+    archival_category = %(archival_category)s,
+    retention_years   = %(retention_years)s,
+    is_active         = %(is_active)s
+WHERE id = %(jrwa_id)s
+RETURNING id, parent_id, symbol, name, archival_category, retention_years, is_active;
+
+-- name: dict_locations
+SELECT id, parent_id, type, name, barcode, is_full, is_active
+FROM storage_locations
+WHERE (%(type)s::varchar IS NULL OR type = %(type)s::varchar)
+  AND (%(parent_id)s::uuid IS NULL OR parent_id = %(parent_id)s::uuid)
+  AND (NOT %(only_active)s::boolean OR is_active)
+ORDER BY type, name;
+
+-- name: wf05_create_location
+-- pudło dostaje kod kreskowy z sekwencji box_barcode_seq, pozostałe lokalizacje kodu nie mają
+INSERT INTO storage_locations (id, parent_id, type, name, barcode)
+VALUES (%(location_id)s, %(parent_id)s, %(type)s::varchar, %(name)s,
+        CASE WHEN %(type)s::varchar = 'PUDLO'
+             THEN 'P-' || lpad(nextval('box_barcode_seq')::text, 4, '0') END)
+RETURNING id, parent_id, type, name, barcode, is_full, is_active;
+
+-- name: wf05_update_location
+-- NULL = pole bez zmian
+UPDATE storage_locations
+SET name      = COALESCE(%(name)s::varchar, name),
+    is_full   = COALESCE(%(is_full)s::boolean, is_full),
+    is_active = COALESCE(%(is_active)s::boolean, is_active)
+WHERE id = %(location_id)s
+RETURNING id, parent_id, type, name, barcode, is_full, is_active;
+
+-- name: wf05_location_barcode
+SELECT barcode
+FROM storage_locations
+WHERE id = %(location_id)s;
+
+-- name: doc_exists
+SELECT EXISTS (SELECT 1 FROM documents WHERE id = %(document_id)s) AS exists;

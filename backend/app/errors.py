@@ -43,6 +43,9 @@ async def unique_violation_handler(request: Request, exc: errors.UniqueViolation
 async def foreign_key_violation_handler(request: Request, exc: errors.ForeignKeyViolation) -> JSONResponse:
     return _error(422, "Wskazany rekord nie istnieje w bazie danych lub jest powiązany z innymi rekordami.")
 
+async def not_null_violation_handler(request: Request, exc: errors.NotNullViolation) -> JSONResponse:
+    return _error(422, f"Brak wymaganej wartości w polu {exc.diag.column_name}.")
+
 async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return _error(500, "Wystąpił nieoczekiwany błąd serwera.")
 
@@ -53,4 +56,20 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(errors.CheckViolation, check_violation_handler)
     app.add_exception_handler(errors.UniqueViolation, unique_violation_handler)
     app.add_exception_handler(errors.ForeignKeyViolation, foreign_key_violation_handler)
+    app.add_exception_handler(errors.NotNullViolation, not_null_violation_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)
+
+# Opisy kodów błędów do dokumentacji Swaggera: responses=responses(401, 403, 409)
+_DESCRIPTIONS = {
+    401: "Brak tokenu, token nieprawidłowy albo wygasły",
+    403: "Rola użytkownika nie pozwala na tę operację",
+    404: "Nie znaleziono rekordu (albo użytkownik nie ma do niego dostępu)",
+    409: "Operacja niemożliwa w obecnym stanie danych (np. komunikat z procedury składowanej)",
+    413: "Plik przekracza limit rozmiaru",
+    422: "Niepoprawne dane wejściowe albo naruszone ograniczenie bazy",
+}
+
+
+def responses(*codes: int) -> dict:
+    return {code: {"description": _DESCRIPTIONS[code], "content": {"application/json": {
+        "example": {"detail": _DESCRIPTIONS[code]}}}} for code in codes}

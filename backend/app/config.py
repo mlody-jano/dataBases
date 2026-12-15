@@ -12,3 +12,6 @@ DATABASE_URL = _required("DATABASE_URL")
 TOKEN_SECRET = _required("TOKEN_SECRET")
 TOKEN_EXPIRE_HOURS = int(os.environ.get("TOKEN_EXPIRE_HOURS", "8"))
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/app/uploads")
+
+# WNF.02: maksymalny rozmiar skanu PDF
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "50"))
