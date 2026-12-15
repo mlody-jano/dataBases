@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from app.db import open_pool, close_pool, get_conn, run
 from app.errors import register_error_handlers
-from app.routers import auth
+from app.routers import admin, auth, disposal, documents, files, loans, reports, transfers
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -11,11 +11,20 @@ async def lifespan(app: FastAPI):
     yield
     close_pool()
 
-app = FastAPI(title="Archiwum", lifespan=lifespan)
-app.include_router(auth.router)
+app = FastAPI(
+    title="Archiwum dokumentów – API",
+    description=(
+        "Backend projektu z Baz Danych: cyfrowa reprezentacja fizycznego archiwum dokumentów.\n\n"
+        "Logowanie: przycisk **Authorize**, login i hasło konta testowego (np. `mzielinski` / `Archiwum123!`). "
+        "Opisy endpointów odwołują się do transakcji T1–T12 i wymagań WB/WF/WNF ze sprawozdania."
+    ),
+    lifespan=lifespan,
+)
+for module in (auth, documents, transfers, loans, disposal, reports, admin, files):
+    app.include_router(module.router)
 register_error_handlers(app)
 
-@app.get("/health", summary="Sprawdzenie stanu aplikacji i bazy danych")
+@app.get("/health", summary="Sprawdzenie stanu aplikacji i bazy danych", tags=["Diagnostyka"])
 def health(conn=Depends(get_conn)):
     """Sprawdzenie stanu aplikacji i bazy danych"""
     row = run(conn, "health_check").fetchone()

@@ -1,0 +1,11 @@
+"""Obraz kodu kreskowego (Code 128, SVG) do wydruku etykiety (WB.4, WF.06)."""
+import io
+
+from barcode import Code128
+from barcode.writer import SVGWriter
+
+
+def barcode_svg(code: str) -> bytes:
+    buf = io.BytesIO()
+    Code128(code, writer=SVGWriter()).write(buf, options={"write_text": True, "module_height": 12.0})
+    return buf.getvalue()

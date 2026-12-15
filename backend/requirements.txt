@@ -5,3 +5,4 @@ psycopg-pool>=3.1,<4        # pula połączeń (ConnectionPool)
 bcrypt                      # skróty haseł (WNF.08)
 PyJWT>=2,<3                 # tokeny logowania JWT
 python-multipart            # FastAPI potrzebuje go do formularzy: logowanie OAuth2 i upload PDF
+python-barcode              # obrazy kodów kreskowych Code 128 (SVG) do etykiet (WF.06)

@@ -5,6 +5,12 @@
 
 CREATE SEQUENCE document_barcode_seq START 1;
 
+-- Numery spisów i protokołów brakowania: SZO/RRRR/NNNNNN, BRK/RRRR/NNNNNN (T2, T7)
+CREATE SEQUENCE protocol_number_seq START 1;
+
+-- Kody kreskowe nowych pudeł: P-NNNN (WF.05); dane testowe zajmują numery poniżej 1000
+CREATE SEQUENCE box_barcode_seq START 1000;
+
 -- Automatyczne updated_at
 
 CREATE OR REPLACE FUNCTION fn_set_updated_at() RETURNS trigger
